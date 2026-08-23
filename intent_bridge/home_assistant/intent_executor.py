@@ -625,6 +625,81 @@ class HomeAssistantIntentExecutor:
         self._client = client
         self._websocket_provider = websocket_provider
 
+    def _service_websocket(self) -> Any | None:
+        """Return the live HA WebSocket when it can accept a service command."""
+        ha_ws = self._websocket_provider() if self._websocket_provider is not None else runtime.ha_ws
+        if ha_ws is None or not callable(getattr(ha_ws, "command", None)):
+            return None
+        ready = getattr(ha_ws, "ready", None)
+        if callable(getattr(ready, "is_set", None)) and not ready.is_set():
+            return None
+        return ha_ws
+
+    async def _call_service_websocket(
+        self,
+        *,
+        domain: str,
+        service: str,
+        entity_id: str,
+    ) -> bool | None:
+        """Call a resolved HA entity service over WebSocket.
+
+        ``None`` means the persistent transport is unavailable; ``False`` is
+        a clean server rejection and allows an HTTP fallback. Transport errors
+        propagate because the action may already have been dispatched.
+        """
+        ha_ws = self._service_websocket()
+        if ha_ws is None:
+            return None
+        reply = await ha_ws.command(
+            {
+                "type": "call_service",
+                "domain": domain,
+                "service": service,
+                "service_data": {},
+                "target": {"entity_id": entity_id},
+                "return_response": False,
+            },
+            timeout=settings.home_assistant.websocket.command_timeout_seconds,
+        )
+        if isinstance(reply, Mapping) and reply.get("success") is True:
+            return True
+        log.warning(
+            "Home Assistant WebSocket service call rejected domain=%s service=%s entity=%s error=%s",
+            domain,
+            service,
+            entity_id,
+            reply.get("error") if isinstance(reply, Mapping) else reply,
+        )
+        return False
+
+    async def _execute_exact_target_websocket(self, call: OhfIntentCall) -> ExecutionResult | None:
+        """Execute a resolved single-entity action before the named HTTP intent."""
+        entity_id = call.data.get("entity_id")
+        entity_id = entity_id.strip() if isinstance(entity_id, str) else ""
+        service = exact_target_service(call.intent_name, entity_id) if entity_id else None
+        if not service:
+            return None
+        domain = entity_id.split(".", 1)[0]
+        succeeded = await self._call_service_websocket(
+            domain=domain,
+            service=service,
+            entity_id=entity_id,
+        )
+        if succeeded is not True:
+            return None
+        log.info(
+            "Executed exact Home Assistant target over WebSocket intent=%s domain=%s service=%s entity=%s",
+            call.intent_name,
+            domain,
+            service,
+            entity_id,
+        )
+        return ExecutionResult(
+            speech=settings.api.action_confirmation,
+            response={"entity_id": entity_id, "service": f"{domain}.{service}"},
+        )
+
     async def _trigger_automation(
         self,
         headers: Mapping[str, str],
@@ -639,6 +714,22 @@ class HomeAssistantIntentExecutor:
         url = f"{self._base_url}/api/services/automation/trigger"
         payload = {"entity_id": entity_id}
         log.info("Triggering Home Assistant automation entity=%s", entity_id)
+        websocket_result = await self._call_service_websocket(
+            domain="automation",
+            service="trigger",
+            entity_id=entity_id,
+        )
+        if websocket_result is True:
+            log.info("Home Assistant automation trigger succeeded over WebSocket entity=%s", entity_id)
+            return ExecutionResult(
+                speech=settings.api.action_confirmation,
+                response={"entity_id": entity_id, "service": "automation.trigger"},
+            )
+        if websocket_result is False:
+            log.warning(
+                "Home Assistant automation trigger was rejected over WebSocket; falling back to HTTP entity=%s",
+                entity_id,
+            )
         if self._client is not None:
             response = await self._client.post(
                 url,
@@ -674,9 +765,9 @@ class HomeAssistantIntentExecutor:
 
         Home Assistant exposes named intent handling only through its REST API; timers with a known device use Assist Pipeline first so older HA versions retain that device context.
         Its WebSocket API accepts the source utterance via conversation/process.
-        We use that path for a single, ordinary deterministic command, but keep
-        the exact HTTP intent path for plans that cannot safely re-submit their
-        full utterance (compound plans and exact-target materialisation).
+        We use that path for a single, ordinary deterministic command. Exact
+        entity actions use ``call_service`` over the same connection; compound
+        plans remain on HTTP because replaying their full utterance is unsafe.
         """
 
         if self._websocket_provider is None:
@@ -864,6 +955,10 @@ class HomeAssistantIntentExecutor:
         }
         if call.intent_name == _TRIGGER_AUTOMATION_INTENT:
             return await self._trigger_automation(headers, call)
+        exact_target_result = await self._execute_exact_target_websocket(call)
+        if exact_target_result is not None:
+            return exact_target_result
+
         payload = {"name": call.intent_name, "data": dict(call.data)}
         calling_device_id: str | None = None
         if call.intent_name in _TIMER_INTENTS:

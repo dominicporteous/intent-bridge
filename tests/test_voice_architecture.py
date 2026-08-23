@@ -301,6 +301,44 @@ def test_application_factory_accepts_a_replacement_pipeline():
         )
 
 
+def test_wake_word_prefix_requires_a_lowercase_match_and_strips_it(monkeypatch):
+    class ReplacementPipeline:
+        def __init__(self):
+            self.requests = []
+
+        async def handle(self, voice_request):
+            self.requests.append(voice_request)
+            return VoiceResult(speech="Handled.", route="replacement")
+
+    pipeline = ReplacementPipeline()
+    monkeypatch.setattr(application.settings.api, "wake_word_prefix", "hey bridge")
+    client = TestClient(application.create_app(pipeline))
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "HEY BRIDGE turn on the lamp"}]},
+    )
+
+    assert response.status_code == 200
+    assert pipeline.requests[0].text == "turn on the lamp"
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "turn on the lamp"}]},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Wake word prefix required"
+    assert len(pipeline.requests) == 1
+
+
+def test_strip_input_prefix_removes_prefix_and_edge_punctuation(monkeypatch):
+    monkeypatch.setattr(application.settings.api, "strip_prefix", "[bridge:]")
+
+    assert application.strip_input_prefix("[BRIDGE:] ?turn on the lamp??") == "turn on the lamp"
+    assert application.strip_input_prefix("ordinary command!!!") == "ordinary command!!!"
+
+
 def test_default_pipeline_places_informational_gate_before_household_fallback():
     async def handler(_request):
         return "Handled."

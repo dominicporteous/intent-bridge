@@ -114,6 +114,19 @@ with the `INTENT_BRIDGE_` prefix; there are intentionally no legacy aliases
 while the project remains alpha. Environment parsing and validation are isolated
 in `config/environment.py`, and consumers use typed fields from `BridgeSettings`.
 
+Set `INTENT_BRIDGE_WAKE_WORD_PREFIX` (or `wake_word_prefix` in YAML) to require
+that prefix on each incoming command. Matching is case-insensitive and the
+matched prefix is removed before the command is processed. For example, with
+`INTENT_BRIDGE_WAKE_WORD_PREFIX=hey bridge`, `Hey Bridge turn on the kitchen
+lights` is processed as `turn on the kitchen lights`; an unmatched request is
+rejected with HTTP 400.
+
+`INTENT_BRIDGE_STRIP_PREFIX` (or `strip_prefix` in YAML) optionally removes a
+matching prefix without rejecting non-matches. After removal, all leading and
+trailing whitespace and Unicode punctuation are trimmed. For example,
+`"[bridge:] turn on the kitchen lights!!!"` with `strip_prefix=[bridge:]` is
+processed as `turn on the kitchen lights`.
+
 `INTENT_BRIDGE_LLM_AMBIGUOUS_TARGET_FALLBACK_ENABLED` defaults to `true`.
 When enabled, a deterministic target ambiguity is offered to the LLM route
 before asking the user to clarify. If the LLM route is disabled or fails, the

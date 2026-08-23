@@ -15,6 +15,8 @@ def test_canonical_environment_maps_to_typed_domains():
             "INTENT_BRIDGE_LOCALE": "en-US",
             "INTENT_BRIDGE_LOCATION": "New York, United States",
             "INTENT_BRIDGE_VOICE_FAILURE_RESPONSE": "Please try another request.",
+            "INTENT_BRIDGE_STRIP_PREFIX": "[Bridge:]",
+            "INTENT_BRIDGE_WAKE_WORD_PREFIX": "Hey Bridge",
             "INTENT_BRIDGE_DETERMINISTIC_LANGUAGE": "en-GB",
             "INTENT_BRIDGE_DETERMINISTIC_CUSTOM_SENTENCES_PATH": "config/sentences/en",
             "INTENT_BRIDGE_DETERMINISTIC_ERROR_PHRASES": "not found; Try Again ",
@@ -54,6 +56,8 @@ def test_canonical_environment_maps_to_typed_domains():
     assert settings.api.locale_explicit is True
     assert settings.api.location_explicit is True
     assert settings.api.voice_failure_response == "Please try another request."
+    assert settings.api.strip_prefix == "[bridge:]"
+    assert settings.api.wake_word_prefix == "hey bridge"
     assert settings.deterministic.language == "en-GB"
     assert settings.deterministic.custom_sentences_path == Path("config/sentences/en")
     assert settings.deterministic.error_phrases == ("not found", "try again")

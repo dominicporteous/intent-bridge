@@ -897,6 +897,40 @@ async def test_trigger_automation_intent_runs_the_resolved_automation(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_trigger_automation_intent_prefers_websocket(monkeypatch):
+    seen = []
+
+    class FakeHaWs:
+        async def command(self, payload, *, timeout):
+            seen.append((payload, timeout))
+            return {"success": True, "result": {}}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"HTTP should not be used while the WebSocket is available: {request.url}")
+
+    monkeypatch.setattr(runtime, "ha_ws", FakeHaWs())
+    monkeypatch.setattr(settings.api, "action_confirmation", "Done.")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        executor = HomeAssistantIntentExecutor("http://ha", "secret", client=client)
+        result = await executor.execute(
+            OhfIntentCall(
+                "IntentBridgeTriggerAutomation",
+                {"entity_id": "automation.goodnight", "name": "Goodnight"},
+            )
+        )
+
+    assert result.speech == "Done."
+    assert seen[0][0] == {
+        "type": "call_service",
+        "domain": "automation",
+        "service": "trigger",
+        "service_data": {},
+        "target": {"entity_id": "automation.goodnight"},
+        "return_response": False,
+    }
+
+
+@pytest.mark.asyncio
 async def test_action_done_does_not_speak_stale_websocket_state(monkeypatch):
     class FakeReady:
         def is_set(self) -> bool:
@@ -943,9 +977,10 @@ async def test_action_done_does_not_speak_stale_websocket_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_duplicate_name_match_failure_retries_exact_entity_over_websocket(monkeypatch):
+async def test_resolved_exact_entity_prefers_websocket_over_http(monkeypatch):
     seen = []
 
+    http_seen = []
     class FakeHaWs:
         async def command(self, payload, *, timeout):
             seen.append((payload, timeout))
@@ -953,6 +988,7 @@ async def test_duplicate_name_match_failure_retries_exact_entity_over_websocket(
 
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/api/intent/handle")
+        http_seen.append(request)
         return httpx.Response(
             200,
             json={
@@ -992,6 +1028,7 @@ async def test_duplicate_name_match_failure_retries_exact_entity_over_websocket(
         "target": {"entity_id": "light.livingroom_light"},
         "return_response": False,
     }
+    assert http_seen == []
 
 
 @pytest.mark.asyncio

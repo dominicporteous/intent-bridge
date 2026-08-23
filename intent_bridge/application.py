@@ -1,6 +1,7 @@
 """Extracted application layer; see README architecture map."""
 
 import time
+import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -486,6 +487,52 @@ def extract_user_message(body: dict) -> str:
     return ""
 
 
+def strip_wake_word_prefix(text: str) -> str:
+    """Require and remove the optional configured wake-word prefix.
+
+    Both the configured value and input are compared in lowercase so speech-to-
+    text capitalization does not affect matching. The original text slice is
+    returned after the prefix so downstream commands retain their casing.
+    """
+    prefix = settings.api.wake_word_prefix
+    if not prefix:
+        return text
+    if not text.casefold().startswith(prefix):
+        raise HTTPException(status_code=400, detail="Wake word prefix required")
+
+    command = text[len(prefix) :].strip()
+    if not command:
+        raise HTTPException(status_code=400, detail="No user message supplied after wake word prefix")
+    return command
+
+
+def _trim_input_edges(text: str) -> str:
+    """Trim leading and trailing whitespace plus every Unicode punctuation mark."""
+    start = 0
+    end = len(text)
+    while start < end and (
+        text[start].isspace() or unicodedata.category(text[start]).startswith("P")
+    ):
+        start += 1
+    while end > start and (
+        text[end - 1].isspace() or unicodedata.category(text[end - 1]).startswith("P")
+    ):
+        end -= 1
+    return text[start:end]
+
+
+def strip_input_prefix(text: str) -> str:
+    """Remove the optional configured prefix and trim edge punctuation."""
+    prefix = settings.api.strip_prefix
+    if not prefix or not text.casefold().startswith(prefix):
+        return text
+
+    command = _trim_input_edges(text[len(prefix) :])
+    if not command:
+        raise HTTPException(status_code=400, detail="No user message supplied after strip prefix")
+    return command
+
+
 @api_router.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     body = await request.json()
@@ -495,6 +542,8 @@ async def chat_completions(request: Request):
     text = extract_user_message(body)
     if not text:
         raise HTTPException(status_code=400, detail="No user message supplied")
+    text = strip_wake_word_prefix(text)
+    text = strip_input_prefix(text)
 
     conversation_key = get_conversation_key(request, body)
     client_history = extract_client_history(body)

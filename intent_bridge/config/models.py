@@ -18,6 +18,8 @@ class ApiSettings:
     spoken_response_max_chars: int = 180
     action_confirmation: str = ""
     voice_failure_response: str = "Sorry, I couldn't handle that request."
+    strip_prefix: str = ""
+    wake_word_prefix: str = ""
     log_level: str = "INFO"
 
 

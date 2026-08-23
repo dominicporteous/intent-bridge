@@ -15,6 +15,10 @@ intent_bridge:
   voice_response_max_chars: 180
   voice_action_confirmation: Done.
   voice_failure_response: Sorry, I couldn't handle that request.
+  # Optional, case-insensitive prefix required before a command; it is removed before processing.
+  # Optional, case-insensitive prefix removed before command processing; unmatched input is retained.
+  strip_prefix: ""
+  wake_word_prefix: ""
 
   # Local OHF/HassIL deterministic voice route
   deterministic:

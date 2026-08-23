@@ -262,6 +262,8 @@ def load_settings(environ: Mapping[str, str] | None = None) -> BridgeSettings:
                     "Sorry, I couldn't handle that request.",
                 )
             ),
+            strip_prefix=_text(environ, "STRIP_PREFIX", "").casefold(),
+            wake_word_prefix=_text(environ, "WAKE_WORD_PREFIX", "").casefold(),
             log_level=_text(environ, "LOG_LEVEL", "INFO").upper(),
         ),
         deterministic=DeterministicSettings(
