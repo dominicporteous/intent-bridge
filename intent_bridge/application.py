@@ -426,6 +426,8 @@ def build_voice_pipeline(
         routes.append(
             ConversationalDeterministicVoiceRoute(
                 deterministic_engine,
+                planning_timeout_seconds=settings.deterministic.timeout_seconds,
+                max_concurrent_plans=settings.deterministic.max_concurrent_plans,
                 ambiguous_target_fallback_enabled=(settings.llm.ambiguous_target_fallback_enabled),
             )
         )
@@ -684,6 +686,7 @@ async def health():
         "version": settings.api.version,
         "pending_requests": len(pending),
         "deterministic_timeout_seconds": settings.deterministic.timeout_seconds,
+        "deterministic_max_concurrent_plans": settings.deterministic.max_concurrent_plans,
         "deterministic_response_grace_seconds": settings.deterministic.response_grace_seconds,
         "deterministic_minimum_confidence": settings.deterministic.minimum_confidence,
         "deterministic_default_response": settings.deterministic.default_response,

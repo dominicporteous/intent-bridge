@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from copy import deepcopy
 from dataclasses import dataclass, replace
+from time import monotonic
 from typing import Protocol
 
 from intent_bridge.core.voice import (
+    RouteDeclined,
     RouteDeclinedWithFallback,
     VoiceRequest,
 )
+from intent_bridge.intent_engine.budget import PlanningBudget
 from intent_bridge.intent_engine.models import CatalogSnapshot, IntentPlan
-from intent_bridge.intent_engine.supplemental import PlanningSession
+from intent_bridge.intent_engine.supplemental import DialogueState, PlanningSession
 
 LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +72,8 @@ class ConversationalDeterministicVoiceRoute:
         engine: ConversationalIntentHandler,
         *,
         ambiguous_target_fallback_enabled: bool = False,
+        planning_timeout_seconds: float = 10.0,
+        max_concurrent_plans: int = 2,
         ambiguity_response: str = (
             "I found more than one possible target. Please be more specific."
         ),
@@ -74,9 +81,42 @@ class ConversationalDeterministicVoiceRoute:
         self._engine = engine
         self._ambiguous_target_fallback_enabled = ambiguous_target_fallback_enabled
         self._ambiguity_response = ambiguity_response
+        self._planning_timeout_seconds = planning_timeout_seconds
+        if max_concurrent_plans < 1:
+            raise ValueError("max_concurrent_plans must be at least 1")
+        self._max_concurrent_plans = max_concurrent_plans
         self._sessions: dict[str, tuple[PlanningSession, _ConversationPlanner]] = {}
+        self._session_locks: dict[str, asyncio.Lock] = {}
+        self._planning_jobs: set[asyncio.Task[tuple[IntentPlan, DialogueState]]] = set()
 
     async def handle(self, request: VoiceRequest) -> str:
+        lock = self._session_locks.setdefault(request.conversation_key, asyncio.Lock())
+        # Serialize turns within one conversation, including execution. Other
+        # conversations and HTTP health checks never wait on this lock.
+        async with lock:
+            return await self._handle_locked(request)
+
+    def _plan(
+        self, request: VoiceRequest, state: DialogueState, catalog: CatalogSnapshot,
+        budget: PlanningBudget,
+    ) -> tuple[IntentPlan, DialogueState]:
+        with budget.activate():
+            # A cancelled/timed-out worker owns only private dialogue state.
+            # Its late result cannot change a later turn or execute an action.
+            worker = PlanningSession(_ConversationPlanner(self._engine, request), deepcopy(state))
+            plan = worker.plan(request.text, catalog, request.origin_context)
+            return plan, worker.state
+
+    def _retire_job(self, task: asyncio.Task[tuple[IntentPlan, DialogueState]]) -> None:
+        self._planning_jobs.discard(task)
+        if not task.cancelled():
+            task.exception()  # Retrieve failures even when the caller has gone away.
+
+    async def _handle_locked(self, request: VoiceRequest) -> str:
+        if self._planning_timeout_seconds <= 0:
+            raise RouteDeclined("Deterministic planning has no time budget")
+        if len(self._planning_jobs) >= self._max_concurrent_plans:
+            raise RouteDeclined("Deterministic planner busy; delegating to fallback")
         stored = self._sessions.get(request.conversation_key)
         if stored is None:
             planner = _ConversationPlanner(self._engine, request)
@@ -98,11 +138,30 @@ class ConversationalDeterministicVoiceRoute:
                 session.state.pending.candidate_entity_ids if session.state.pending else (),
                 session.state.focus.entity_set if session.state.focus else (),
             )
-        plan = session.plan(
-            request.text,
-            self._engine.catalog_snapshot(),
-            request.origin_context,
+        budget = PlanningBudget(monotonic() + self._planning_timeout_seconds)
+        # Capture on the event loop: the provider normally returns a published
+        # immutable snapshot, but its startup fallback reads the live HA cache.
+        catalog = self._engine.catalog_snapshot()
+        task = asyncio.create_task(
+            asyncio.to_thread(self._plan, request, session.state, catalog, budget)
         )
+        self._planning_jobs.add(task)
+        task.add_done_callback(self._retire_job)
+        try:
+            # Shield the worker task so it continues occupying its admission
+            # slot until it actually stops. Timing out must not create an
+            # unbounded queue of still-running executor jobs.
+            plan, next_state = await asyncio.wait_for(
+                asyncio.shield(task), timeout=self._planning_timeout_seconds
+            )
+            budget.check()
+        except TimeoutError as exc:
+            budget.cancelled.set()
+            raise RouteDeclined("Deterministic planning timed out; delegating to fallback") from exc
+        except asyncio.CancelledError:
+            budget.cancelled.set()
+            raise
+        session.state = next_state
         LOGGER.info(
             "DETERMINISTIC ROUTE planned conversation=%r text=%r steps=%s response=%r",
             request.conversation_key,

@@ -26,6 +26,7 @@ intent_bridge:
     # Recursively loaded at startup. A missing directory logs a warning and is ignored.
     custom_sentences_path: ./custom_sentences/en
     timeout_seconds: 10
+    max_concurrent_plans: 2
     response_grace_seconds: 0.75
     default_response: Done
     min_confidence: 1.0

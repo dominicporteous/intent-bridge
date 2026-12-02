@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from intent_bridge.core.text import normalize_search_text
+from intent_bridge.core.text import contains_word_phrase, normalize_search_text
 from intent_bridge.intent_engine.models import CatalogArea, CatalogEntity, CatalogSnapshot
 
 _LABEL_TARGET_INTENTS = frozenset({"HassGetState", "HassTurnOn", "HassTurnOff"})
@@ -44,7 +43,7 @@ def _normal(value: object) -> str:
 
 
 def _contains_phrase(text: str, phrase: str) -> bool:
-    return bool(phrase and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text))
+    return contains_word_phrase(text, phrase)
 
 def is_admissible_target_label(label: str | None) -> bool:
     """Return whether a catalog label can independently identify a target.
