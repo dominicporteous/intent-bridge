@@ -171,6 +171,17 @@ cannot accumulate catalog drift. Tune the behaviour with
 `INTENT_BRIDGE_HA_CATALOG_EVENT_DEBOUNCE_SECONDS`, and
 `INTENT_BRIDGE_HA_CATALOG_MINIMUM_REFRESH_SECONDS`.
 
+Deterministic planning runs in worker threads so expensive matching cannot hold
+the HTTP event loop. `INTENT_BRIDGE_DETERMINISTIC_MAX_CONCURRENT_PLANS` defaults
+to `2`; requests arriving while both slots are occupied use the normal fallback
+route. `INTENT_BRIDGE_DETERMINISTIC_TIMEOUT_SECONDS` bounds planning (the existing
+default is `10` seconds); this is a safety ceiling, not a command latency target.
+Fuzzy matching checks the deadline cooperatively. A timed-out or cancelled worker
+retains its slot until it stops, and cannot commit dialogue state or execute an
+action. Turns within a conversation remain ordered through planning and execution.
+Literal catalog matching avoids per-label regex compilation, and bounded caches
+reuse pure label normalization without caching targets or Home Assistant state.
+
 Assistant feedback is configured through the transport-neutral
 `INTENT_BRIDGE_ASSISTANT_*` namespace. LED feedback uses
 `ASSISTANT_LED_ENABLED`, `ASSISTANT_LED_DOMAINS`, `ASSISTANT_LED_COLOR`,

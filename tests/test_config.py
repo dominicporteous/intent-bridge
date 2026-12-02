@@ -18,6 +18,8 @@ def test_canonical_environment_maps_to_typed_domains():
             "INTENT_BRIDGE_STRIP_PREFIX": "[Bridge:]",
             "INTENT_BRIDGE_WAKE_WORD_PREFIX": "Hey Bridge",
             "INTENT_BRIDGE_DETERMINISTIC_LANGUAGE": "en-GB",
+            "INTENT_BRIDGE_DETERMINISTIC_TIMEOUT_SECONDS": "1.5",
+            "INTENT_BRIDGE_DETERMINISTIC_MAX_CONCURRENT_PLANS": "3",
             "INTENT_BRIDGE_DETERMINISTIC_CUSTOM_SENTENCES_PATH": "config/sentences/en",
             "INTENT_BRIDGE_DETERMINISTIC_ERROR_PHRASES": "not found; Try Again ",
             "INTENT_BRIDGE_LLM_ENABLED": "off",
@@ -59,6 +61,8 @@ def test_canonical_environment_maps_to_typed_domains():
     assert settings.api.strip_prefix == "[bridge:]"
     assert settings.api.wake_word_prefix == "hey bridge"
     assert settings.deterministic.language == "en-GB"
+    assert settings.deterministic.timeout_seconds == 1.5
+    assert settings.deterministic.max_concurrent_plans == 3
     assert settings.deterministic.custom_sentences_path == Path("config/sentences/en")
     assert settings.deterministic.error_phrases == ("not found", "try again")
     assert settings.llm.enabled is False

@@ -28,6 +28,7 @@ class DeterministicSettings:
     language: str = "en"
     custom_sentences_path: Path = Path("custom_sentences/en")
     timeout_seconds: float = 10.0
+    max_concurrent_plans: int = 2
     response_grace_seconds: float = 0.75
     default_response: str = "Done"
     minimum_confidence: float = 1.0

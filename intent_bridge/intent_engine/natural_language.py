@@ -13,11 +13,13 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import Any
 
 from intent_bridge.config import settings
-from intent_bridge.core.text import normalize_search_text
+from intent_bridge.core.text import contains_word_phrase, normalize_search_text
 from intent_bridge.core.voice import RouteDeclined
+from intent_bridge.intent_engine.budget import check_planning_budget
 from intent_bridge.intent_engine.measurement import MeasurementIntentPlanner
 from intent_bridge.intent_engine.models import (
     CatalogArea,
@@ -241,6 +243,11 @@ class _CapabilityMismatch(Exception):
 
 
 def _normal(value: object) -> str:
+    return _normal_string(value if isinstance(value, str) else normalize_search_text(value))
+
+
+@lru_cache(maxsize=16384)
+def _normal_string(value: str) -> str:
     if isinstance(value, str):
         value = value.replace("%", " percent ").replace("°", " degrees ")
     normalized = normalize_search_text(value).replace(".", " ")
@@ -295,7 +302,7 @@ def _contains_phrase(text: str, phrase: str) -> bool:
     phrase = _normal(phrase)
     if not phrase:
         return False
-    if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text):
+    if contains_word_phrase(text, phrase):
         return True
     compact_phrase = phrase.replace(" ", "")
     return len(compact_phrase) >= 7 and compact_phrase in text.replace(" ", "")
@@ -1068,6 +1075,7 @@ def _has_distinctive_mention(
 
 
 def _fuzzy_phrase(text: str, phrase: str) -> bool:
+    check_planning_budget()
     if not is_admissible_target_label(phrase):
         return False
     phrase_words = phrase.split()
@@ -1076,8 +1084,16 @@ def _fuzzy_phrase(text: str, phrase: str) -> bool:
     words = text.split()
     for size in range(max(1, len(phrase_words) - 1), len(phrase_words) + 2):
         for index in range(len(words) - size + 1):
+            check_planning_budget()
             candidate = " ".join(words[index : index + size])
-            if SequenceMatcher(None, phrase, candidate).ratio() >= 0.9:
+            matcher = SequenceMatcher(None, phrase, candidate)
+            # Both quick ratios are upper bounds: skip expensive matching only
+            # when it cannot possibly reach the existing acceptance threshold.
+            if (
+                matcher.real_quick_ratio() >= 0.9
+                and matcher.quick_ratio() >= 0.9
+                and matcher.ratio() >= 0.9
+            ):
                 return True
     return False
 

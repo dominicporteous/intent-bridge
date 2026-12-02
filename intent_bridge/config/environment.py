@@ -274,6 +274,9 @@ def load_settings(environ: Mapping[str, str] | None = None) -> BridgeSettings:
                 Path("custom_sentences/en"),
             ),
             timeout_seconds=_number(environ, "DETERMINISTIC_TIMEOUT_SECONDS", 10.0, minimum=0.0),
+            max_concurrent_plans=_integer(
+                environ, "DETERMINISTIC_MAX_CONCURRENT_PLANS", 2, minimum=1
+            ),
             response_grace_seconds=_number(
                 environ, "DETERMINISTIC_RESPONSE_GRACE_SECONDS", 0.75, minimum=0.0
             ),

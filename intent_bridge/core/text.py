@@ -3,7 +3,27 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
+
+
+def contains_word_phrase(text: str, phrase: str) -> bool:
+    """Literal phrase matching with Unicode regex-style word boundaries.
+
+    Catalog labels are data, not regular expressions. Compiling a distinct
+    expression for every label thrashes Python's regex cache on large homes.
+    """
+    if not phrase:
+        return False
+    start = text.find(phrase)
+    while start >= 0:
+        end = start + len(phrase)
+        before = text[start - 1] if start else ""
+        after = text[end] if end < len(text) else ""
+        if not (before.isalnum() or before == "_") and not (after.isalnum() or after == "_"):
+            return True
+        start = text.find(phrase, start + 1)
+    return False
 
 
 def normalize_command(text: str) -> str:
@@ -14,7 +34,13 @@ def normalize_command(text: str) -> str:
 
 def normalize_search_text(value: Any) -> str:
     """Normalize identifiers and labels for deterministic fuzzy matching."""
-    text = str(value or "").casefold().replace("_", " ").replace("-", " ")
+    return _normalize_search_string(str(value or ""))
+
+
+@lru_cache(maxsize=16384)
+def _normalize_search_string(value: str) -> str:
+    # Cache only pure string transformations, never catalog state or decisions.
+    text = value.casefold().replace("_", " ").replace("-", " ")
     text = re.sub(r"[^a-z0-9. ]+", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
